@@ -1,77 +1,65 @@
 # SimpelStrøm for Home Assistant
 
-A HACS- and Home Assistant Marketplace-compatible custom integration for **SimpelStrøm** (`simpelstrom.dk`). It fetches your personal all-in hourly Danish electricity prices — including spot price, grid tariff (`nettarif`), electricity tax (`elafgift`), and VAT (`moms`) — directly from the SimpelStrøm API.
+> **Disclaimer:** This is an **unofficial** Home Assistant custom integration for [SimpelStrøm](https://simpelstrom.dk) and is not affiliated with, endorsed by, or supported by SimpelStrøm.
 
-## Sensors
+Fetch hourly electricity prices from `api.simpelstrom.dk` including spot price, supplier markup, grid tariff, electricity tax, and VAT, using only your API key in the Home Assistant UI.
 
-All entities use clean ASCII entity IDs under the `SimpelStrøm` service device (`has_entity_name = True`).
+> **Note:** This integration only fetches electricity prices (`/api/v1/pris`). For Energy Dashboard grid consumption (`kWh`), pair it with **Eloverblik** or a local meter integration.
 
-| Entity ID | Source Field | Unit | State Class | Device Class | Description / Attributes |
-| --- | --- | --- | --- | --- | --- |
-| `sensor.simpelstrom_elpris_nu` | `nu.totalInklMoms` | `kr/kWh` | `measurement` | — | Current total electricity price incl. VAT (Energy Dashboard compatible). Extra attributes include the price breakdown from `nu` (e.g. `spot`, `nettarif`, `elafgift`). |
-| `sensor.simpelstrom_spotpris_nu` | `nu.spot` | `kr/kWh` | `measurement` | — | Current spot price component. |
-| `sensor.simpelstrom_nettarif_nu` | `nu.nettarif` | `kr/kWh` | `measurement` | — | Current grid tariff (`nettarif`) component. |
-| `sensor.simpelstrom_elafgift_nu` | `nu.elafgift` | `kr/kWh` | `measurement` | — | Current electricity tax (`elafgift`) component. |
-| `sensor.simpelstrom_billigste_tidspunkt` | `timer` (min upcoming `totalInklMoms`) | — | — | `timestamp` | Start time of the cheapest upcoming hour. Extra attributes: `pris`, `enhed`, `tidspunkt`, plus `spot`, `nettarif`, and `elafgift` when present. |
-| `sensor.simpelstrom_elpris_timer` | `len(timer)` | — | `measurement` | — | Number of available hourly price entries. Full sanitized hourly array exposed in the `timer` attribute for charts and automations. |
+---
 
-## Getting Your API Key
+## Security & API Key Storage
 
-In the SimpelStrøm app:
+* **UI-only storage:** Your API key is stored in Home Assistant's `ConfigEntry` (`.storage`), never in `configuration.yaml` or repository files.
+* **Never share secrets:** Do not post your API key or metering point ID (`maalepunkt`) in issues, screenshots, or commits.
+* **Automatic token rotation:** If the API returns an `X-Fornyet-Token` header, the integration updates the stored `ConfigEntry` automatically without logging the token value.
 
-1. Open **Målere**.
-2. Tap **Tekniske oplysninger og flytning**.
-3. Tap **Få API-nøgle** and copy the key.
+---
 
-## Security & Privacy
+## How to Get Your API Key in the SimpelStrøm App
 
-- **UI-only storage**: Your API key is stored exclusively inside Home Assistant's encrypted `ConfigEntry` storage. Do **not** add tokens to `configuration.yaml`.
-- **Keep credentials private**: Never share, log, or commit your API key, Bearer token, or meter ID (`maalepunkt`). Any sensitive fields are stripped before attributes are exposed in Home Assistant.
-- **Automatic token rotation**: Every API response is inspected for the `X-Fornyet-Token` header. When a renewed token is issued, the integration silently persists it back into the `ConfigEntry` via `async_update_entry` without logging the token value in plain text.
-- **Safe logging**: Request headers, Bearer tokens, and raw API payloads are never written to logs.
+1. Open **Målere** in the SimpelStrøm app.
+2. Expand **Tekniske oplysninger og flytning**.
+3. Tap **Få API-nøgle** and copy the key (do not include `Bearer ` when pasting into Home Assistant).
+
+---
 
 ## Installation
 
-### HACS / Home Assistant Marketplace (Recommended)
+### Via HACS (recommended)
+1. Open **HACS** in Home Assistant.
+2. Go to **Integrations** -> menu (**...**) -> **Custom repositories**.
+3. Add `https://github.com/Wowereit/ha-simpelstrom` with category **Integration**.
+4. Search for **SimpelStrøm**, download it, and restart Home Assistant.
 
-1. Open **Marketplace** (Home Assistant 2026.11+) or **HACS** (earlier versions).
-2. Add a custom repository:
-   - **Repository**: `https://github.com/Wowereit/ha-simpelstrom`
-   - **Category**: `Integration`
-3. Search for **SimpelStrøm**, download it, and restart Home Assistant.
-
-### Manual Installation
-
-1. Copy the `custom_components/simpelstrom/` folder into your Home Assistant `<config>/custom_components/simpelstrom/` directory.
+### Manual installation
+1. Copy `custom_components/simpelstrom` into `/config/custom_components/simpelstrom` on your Home Assistant instance.
 2. Restart Home Assistant.
 
-## Configuration
+---
 
-1. Go to **Settings → Devices & services → Add integration**.
-2. Search for **SimpelStrøm**.
-3. Paste your API key and submit.
-   - If you accidentally include a leading `Bearer ` prefix when pasting, it is stripped automatically.
-4. The integration validates your key against `https://api.simpelstrom.dk/api/v1/pris` before saving.
+## Setup & Energy Dashboard
 
-If your token ever expires or is revoked (`HTTP 401`/`403`), Home Assistant will prompt you to reauthenticate directly from **Settings → Devices & services** without deleting your history or entity settings.
+1. Go to **Settings -> Devices & services -> + Add integration** and select **SimpelStrøm**.
+2. Paste your API key and submit.
+3. Next-day hourly prices typically appear after **~13:00**.
+4. In **Settings -> Dashboards -> Energy**, select your `kWh` grid consumption entity and use `sensor.simpelstrom_elpris_nu` for current price tracking (with Home Assistant currency set to `DKK`).
 
-## Data Updates & Next-Day Prices
+---
 
-- The integration polls `https://api.simpelstrom.dk/api/v1/pris` every **15 minutes**, staying well within the API rate limit of **120 requests per 900 seconds**.
-- Next-day Danish electricity prices normally arrive around **13:00** (CET/CEST). Until they are published, `timer` reflects only the remaining hours currently available.
+## Sensors
 
-## Energy Dashboard Setup (Alongside Eloverblik)
+| Entity ID | Description | Unit |
+| --- | --- | --- |
+| `sensor.simpelstrom_elpris_nu` | Current total price incl. VAT (`state_class: measurement`) | `kr/kWh` |
+| `sensor.simpelstrom_spotpris_nu` | Current spot price | `kr/kWh` |
+| `sensor.simpelstrom_nettarif_nu` | Current grid tariff | `kr/kWh` |
+| `sensor.simpelstrom_elafgift_nu` | Current electricity tax | `kr/kWh` |
+| `sensor.simpelstrom_billigste_tidspunkt` | Cheapest upcoming hour (`timestamp` + price attributes) | — |
+| `sensor.simpelstrom_elpris_timer` | Number of available hours (`timer` list in attributes) | — |
 
-You can pair SimpelStrøm prices with your **Eloverblik** consumption data in Home Assistant's Energy Dashboard:
-
-1. Ensure your Home Assistant currency is set to **DKK** under **Settings → System → General**.
-2. Go to **Settings → Dashboards → Energy**.
-3. Under **Electricity grid → Grid consumption**, add or edit your Eloverblik consumption source (`kWh`).
-4. For cost tracking, choose **Use an entity with current price** and select **`sensor.simpelstrom_elpris_nu`**.
-5. Save your settings. Home Assistant will calculate electricity costs using the all-in `kr/kWh` price from SimpelStrøm.
-
-> **Note**: `sensor.simpelstrom_elpris_nu` intentionally omits `device_class: monetary` so it can carry `state_class: measurement` and unit `kr/kWh` cleanly, which is required for Energy Dashboard compatibility.
+---
 
 ## License
 
-This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+MIT License
