@@ -1,0 +1,57 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Forbind til SimpelStrøm",
+        "description": "Indtast din SimpelStrøm API-nøgle. I appen finder du den under Målere → Tekniske oplysninger og flytning → Få API-nøgle. Et eventuelt indledende 'Bearer ' fjernes automatisk.",
+        "data": {
+          "api_key": "API-nøgle"
+        },
+        "data_description": {
+          "api_key": "Gemmes sikkert i Home Assistants konfiguration og fornyes automatisk, når API'et sender en ny nøgle."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Godkend SimpelStrøm igen",
+        "description": "Din SimpelStrøm API-nøgle blev afvist eller er udløbet. Indtast en ny API-nøgle fra Målere → Tekniske oplysninger og flytning → Få API-nøgle.",
+        "data": {
+          "api_key": "API-nøgle"
+        },
+        "data_description": {
+          "api_key": "Gemmes sikkert i Home Assistants konfiguration og fornyes automatisk, når API'et sender en ny nøgle."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Kunne ikke forbinde til SimpelStrøm API'et eller modtog et ugyldigt svar. Prøv igen senere.",
+      "invalid_auth": "Ugyldig API-nøgle. Kontrollér nøglen fra SimpelStrøm-appen og prøv igen.",
+      "unknown": "Der opstod en uventet fejl under forbindelsen til SimpelStrøm."
+    },
+    "abort": {
+      "already_configured": "Denne SimpelStrøm-konto er allerede konfigureret.",
+      "reauth_successful": "Gengodkendelse med SimpelStrøm lykkedes."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "elpris_nu": {
+        "name": "Elpris nu"
+      },
+      "spotpris_nu": {
+        "name": "Spotpris nu"
+      },
+      "nettarif_nu": {
+        "name": "Nettarif nu"
+      },
+      "elafgift_nu": {
+        "name": "Elafgift nu"
+      },
+      "billigste_tidspunkt": {
+        "name": "Billigste tidspunkt"
+      },
+      "elpris_timer": {
+        "name": "Elpris timer"
+      }
+    }
+  }
+}

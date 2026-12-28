@@ -1,0 +1,57 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to SimpelStrøm",
+        "description": "Enter your SimpelStrøm API key. In the app, go to Målere → Tekniske oplysninger og flytning → Få API-nøgle. An accidental leading 'Bearer ' prefix is stripped automatically.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Stored securely in Home Assistant's config entry and rotated automatically when renewed by the API."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate SimpelStrøm",
+        "description": "Your SimpelStrøm API key was rejected or has expired. Enter a new API key from Målere → Tekniske oplysninger og flytning → Få API-nøgle.",
+        "data": {
+          "api_key": "API key"
+        },
+        "data_description": {
+          "api_key": "Stored securely in Home Assistant's config entry and rotated automatically when renewed by the API."
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Unable to reach the SimpelStrøm API or received an invalid response. Please try again later.",
+      "invalid_auth": "Invalid API key. Check the key from the SimpelStrøm app and try again.",
+      "unknown": "An unexpected error occurred while connecting to SimpelStrøm."
+    },
+    "abort": {
+      "already_configured": "This SimpelStrøm account is already configured.",
+      "reauth_successful": "Reauthentication with SimpelStrøm succeeded."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "elpris_nu": {
+        "name": "Electricity price now"
+      },
+      "spotpris_nu": {
+        "name": "Spot price now"
+      },
+      "nettarif_nu": {
+        "name": "Grid tariff now"
+      },
+      "elafgift_nu": {
+        "name": "Electricity tax now"
+      },
+      "billigste_tidspunkt": {
+        "name": "Cheapest time"
+      },
+      "elpris_timer": {
+        "name": "Hourly prices"
+      }
+    }
+  }
+}

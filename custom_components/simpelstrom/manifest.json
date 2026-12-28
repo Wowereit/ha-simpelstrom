@@ -1,0 +1,12 @@
+{
+  "domain": "simpelstrom",
+  "name": "SimpelStrøm",
+  "codeowners": ["@Wowereit"],
+  "config_flow": true,
+  "documentation": "https://github.com/Wowereit/ha-simpelstrom",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/Wowereit/ha-simpelstrom/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

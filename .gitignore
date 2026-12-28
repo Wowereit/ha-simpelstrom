@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Home Assistant
+.storage/
+*.db
+*.db-shm
+*.db-wal
+home-assistant.log*
+secrets.yaml
+.HA_VERSION
+.cloud/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
