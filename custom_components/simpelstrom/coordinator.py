@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, Final
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
@@ -23,6 +24,19 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+_SENSITIVE_KEY_FRAGMENTS: Final[tuple[str, ...]] = (
+    "maalepunkt",
+    "målepunkt",
+    "meteringpoint",
+    "meterid",
+    "token",
+    "apikey",
+    "authorization",
+    "bearer",
+    "secret",
+    "password",
+)
+
 
 class SimpelstromAuthError(Exception):
     """Raised when the SimpelStrøm API rejects authentication."""
@@ -30,6 +44,34 @@ class SimpelstromAuthError(Exception):
 
 class SimpelstromConnectionError(Exception):
     """Raised when communicating with the SimpelStrøm API fails."""
+
+
+def _is_sensitive_key(key: Any) -> bool:
+    """Return True if a normalized key name contains a sensitive fragment."""
+    normalized = (
+        str(key).lower().replace("_", "").replace("-", "").replace(" ", "")
+    )
+    return any(fragment in normalized for fragment in _SENSITIVE_KEY_FRAGMENTS)
+
+
+def sanitize_value(value: Any) -> Any:
+    """Recursively strip sensitive keys from nested mappings and sequences."""
+    if isinstance(value, Mapping):
+        return sanitize_mapping(value)
+    if isinstance(value, list):
+        return [sanitize_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(sanitize_value(item) for item in value)
+    return value
+
+
+def sanitize_mapping(mapping: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a sanitized deep copy excluding sensitive keys at all levels."""
+    return {
+        str(key): sanitize_value(value)
+        for key, value in mapping.items()
+        if not _is_sensitive_key(key)
+    }
 
 
 def normalize_api_key(raw_key: str) -> str:
@@ -108,9 +150,10 @@ class SimpelstromDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             name=NAME,
             update_interval=DEFAULT_SCAN_INTERVAL,
         )
+        self.last_options: dict[str, Any] = dict(config_entry.options)
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch latest prices and persist any renewed token silently."""
+        """Fetch latest prices, persist any renewed token silently, and sanitize data."""
         api_key = normalize_api_key(str(self.config_entry.data[CONF_API_KEY]))
         if not api_key:
             raise ConfigEntryAuthFailed("SimpelStrøm API key is empty")
@@ -135,4 +178,4 @@ class SimpelstromDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 data={**self.config_entry.data, CONF_API_KEY: renewed_token},
             )
 
-        return data
+        return sanitize_mapping(data)

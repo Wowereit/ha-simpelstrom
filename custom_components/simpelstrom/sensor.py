@@ -22,16 +22,26 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
 from . import SimpelstromConfigEntry
-from .const import CURRENCY_UNIT, DOMAIN, NAME
-from .coordinator import SimpelstromDataUpdateCoordinator
-
-_SENSITIVE_KEYS: Final[frozenset[str]] = frozenset(
-    {"maalepunkt", "token", "api_key", "apikey", "authorization"}
+from .const import (
+    CONF_HIGH_PRICE_THRESHOLD,
+    CONF_LOW_PRICE_THRESHOLD,
+    CURRENCY_UNIT,
+    DEFAULT_HIGH_PRICE_THRESHOLD,
+    DEFAULT_LOW_PRICE_THRESHOLD,
+    DOMAIN,
+    NAME,
+    PRICE_LEVEL_HIGH,
+    PRICE_LEVEL_LOW,
+    PRICE_LEVEL_MID,
+    PRICE_LEVEL_OPTIONS,
 )
+from .coordinator import SimpelstromDataUpdateCoordinator, sanitize_mapping
+
 _TIMESTAMP_KEYS: Final[tuple[str, ...]] = (
+    "start",
+    "tid",
     "tidspunkt",
     "fra",
-    "start",
     "timestamp",
     "time",
     "datetime",
@@ -49,15 +59,6 @@ def _to_float(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
-def _sanitize_mapping(mapping: Mapping[str, Any]) -> dict[str, Any]:
-    """Return a shallow copy excluding sensitive fields such as meter IDs."""
-    return {
-        str(key): value
-        for key, value in mapping.items()
-        if str(key).lower() not in _SENSITIVE_KEYS
-    }
-
-
 def _get_nu_value(data: dict[str, Any], field: str) -> float | None:
     """Extract a numeric value from the 'nu' section of the API payload."""
     nu = data.get("nu")
@@ -67,7 +68,7 @@ def _get_nu_value(data: dict[str, Any], field: str) -> float | None:
 
 
 def _extract_hour_datetime(item: Mapping[str, Any]) -> datetime | None:
-    """Parse an hour timestamp from common keys into a timezone-aware datetime."""
+    """Parse an hour timestamp into a timezone-aware local datetime."""
     parsed: datetime | None = None
 
     for key in _TIMESTAMP_KEYS:
@@ -101,46 +102,107 @@ def _extract_hour_datetime(item: Mapping[str, Any]) -> datetime | None:
         return None
 
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-    return parsed
+        parsed = parsed.replace(tzinfo=dt_util.get_default_time_zone())
+    return dt_util.as_local(parsed)
 
 
-def _find_cheapest_upcoming_hour(
+def _iter_hourly_entries(
     data: dict[str, Any],
-) -> tuple[datetime | None, float | None, dict[str, Any] | None]:
-    """Return (timestamp, price, sanitized_item) for the cheapest upcoming hour."""
+) -> list[tuple[datetime, float, dict[str, Any]]]:
+    """Return valid (local_dt, price, sanitized_item) tuples from 'timer'."""
     timer = data.get("timer")
     if not isinstance(timer, list):
-        return None, None, None
+        return []
 
-    candidates: list[tuple[datetime, float, dict[str, Any]]] = []
+    entries: list[tuple[datetime, float, dict[str, Any]]] = []
     for item in timer:
         if not isinstance(item, Mapping):
             continue
         price = _to_float(item.get("totalInklMoms"))
         hour_dt = _extract_hour_datetime(item)
         if price is not None and hour_dt is not None:
-            candidates.append((hour_dt, price, _sanitize_mapping(item)))
+            entries.append((hour_dt, price, sanitize_mapping(item)))
+    return entries
 
+
+def _current_local_hour_start() -> datetime:
+    """Return the start of the current hour in Home Assistant's local timezone."""
+    now_local = dt_util.as_local(dt_util.now())
+    return now_local.replace(minute=0, second=0, microsecond=0)
+
+
+def _find_cheapest_upcoming_hour(
+    data: dict[str, Any],
+) -> tuple[datetime | None, float | None, dict[str, Any] | None]:
+    """Return (timestamp, price, sanitized_item) for the cheapest upcoming hour."""
+    candidates = _iter_hourly_entries(data)
     if not candidates:
         return None, None, None
 
-    now = dt_util.now()
-    upcoming = [entry for entry in candidates if entry[0] + timedelta(hours=1) > now]
+    current_hour_start = _current_local_hour_start()
+    upcoming = [entry for entry in candidates if entry[0] >= current_hour_start]
     pool = upcoming if upcoming else candidates
-    hour_dt, price, sanitized = min(pool, key=lambda entry: (entry[1], entry[0]))
-    return hour_dt, price, sanitized
+    return min(pool, key=lambda entry: (entry[1], entry[0].timestamp()))
 
 
-def _current_price_attrs(data: dict[str, Any]) -> dict[str, Any] | None:
+def _find_day_extreme(
+    data: dict[str, Any],
+    *,
+    day_offset: int,
+    highest: bool,
+) -> tuple[datetime | None, float | None, dict[str, Any] | None]:
+    """Return min or max hourly price entry for today (remaining) or tomorrow."""
+    candidates = _iter_hourly_entries(data)
+    if not candidates:
+        return None, None, None
+
+    current_hour_start = _current_local_hour_start()
+    target_date = current_hour_start.date() + timedelta(days=day_offset)
+
+    if day_offset == 0:
+        pool = [
+            entry
+            for entry in candidates
+            if entry[0].date() == target_date and entry[0] >= current_hour_start
+        ]
+    else:
+        pool = [entry for entry in candidates if entry[0].date() == target_date]
+
+    if not pool:
+        return None, None, None
+
+    if highest:
+        return max(pool, key=lambda entry: (entry[1], -entry[0].timestamp()))
+    return min(pool, key=lambda entry: (entry[1], entry[0].timestamp()))
+
+
+def _extract_component_attrs(item: Mapping[str, Any] | None) -> dict[str, float]:
+    """Extract numeric spot, nettarif, and elafgift components if present."""
+    if item is None:
+        return {}
+    attrs: dict[str, float] = {}
+    for field in ("spot", "nettarif", "elafgift"):
+        component = _to_float(item.get(field))
+        if component is not None:
+            attrs[field] = component
+    return attrs
+
+
+def _current_price_attrs(
+    data: dict[str, Any],
+    _options: Mapping[str, Any],
+) -> dict[str, Any] | None:
     """Expose sanitized price breakdown attributes from 'nu'."""
     nu = data.get("nu")
     if not isinstance(nu, Mapping):
         return None
-    return _sanitize_mapping(nu)
+    return sanitize_mapping(nu)
 
 
-def _cheapest_hour_attrs(data: dict[str, Any]) -> dict[str, Any] | None:
+def _cheapest_hour_attrs(
+    data: dict[str, Any],
+    _options: Mapping[str, Any],
+) -> dict[str, Any] | None:
     """Expose price and breakdown attributes for the cheapest upcoming hour."""
     hour_dt, price, item = _find_cheapest_upcoming_hour(data)
     if price is None:
@@ -152,15 +214,78 @@ def _cheapest_hour_attrs(data: dict[str, Any]) -> dict[str, Any] | None:
     }
     if hour_dt is not None:
         attrs["tidspunkt"] = hour_dt.isoformat()
-    if item is not None:
-        for field in ("spot", "nettarif", "elafgift"):
-            component = _to_float(item.get(field))
-            if component is not None:
-                attrs[field] = component
+        attrs["tid"] = hour_dt.strftime("%H:%M")
+    attrs.update(_extract_component_attrs(item))
     return attrs
 
 
-def _timer_count(data: dict[str, Any]) -> int | None:
+def _day_extreme_attrs(
+    data: dict[str, Any],
+    *,
+    day_offset: int,
+    highest: bool,
+) -> dict[str, Any] | None:
+    """Expose timestamp and component attributes for a daily min/max sensor."""
+    hour_dt, _price, item = _find_day_extreme(
+        data,
+        day_offset=day_offset,
+        highest=highest,
+    )
+    if hour_dt is None:
+        return None
+
+    attrs: dict[str, Any] = {
+        "tidspunkt": hour_dt.isoformat(),
+        "tid": hour_dt.strftime("%H:%M"),
+    }
+    attrs.update(_extract_component_attrs(item))
+    return attrs
+
+
+def _get_thresholds(options: Mapping[str, Any]) -> tuple[float, float]:
+    """Return configured (low, high) thresholds with defaults."""
+    low = _to_float(options.get(CONF_LOW_PRICE_THRESHOLD))
+    high = _to_float(options.get(CONF_HIGH_PRICE_THRESHOLD))
+    return (
+        low if low is not None else DEFAULT_LOW_PRICE_THRESHOLD,
+        high if high is not None else DEFAULT_HIGH_PRICE_THRESHOLD,
+    )
+
+
+def _price_level_value(
+    data: dict[str, Any],
+    options: Mapping[str, Any],
+) -> str | None:
+    """Classify the current total price as low, mid, or high."""
+    price = _get_nu_value(data, "totalInklMoms")
+    low, high = _get_thresholds(options)
+    if price is None or low >= high:
+        return None
+    if price < low:
+        return PRICE_LEVEL_LOW
+    if price < high:
+        return PRICE_LEVEL_MID
+    return PRICE_LEVEL_HIGH
+
+
+def _price_level_attrs(
+    data: dict[str, Any],
+    options: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Expose configured thresholds and current price for prisniveau."""
+    low, high = _get_thresholds(options)
+    attrs: dict[str, Any] = {
+        "lav_graense": low,
+        "hoej_graense": high,
+        "enhed": CURRENCY_UNIT,
+    }
+    price = _get_nu_value(data, "totalInklMoms")
+    if price is not None:
+        attrs["pris"] = price
+    return attrs
+
+
+def _timer_count(data: dict[str, Any], _options: Mapping[str, Any]) -> int | None:
     """Return count of hourly price entries."""
     timer = data.get("timer")
     if not isinstance(timer, list):
@@ -168,14 +293,17 @@ def _timer_count(data: dict[str, Any]) -> int | None:
     return len(timer)
 
 
-def _timer_attrs(data: dict[str, Any]) -> dict[str, Any] | None:
-    """Expose the full sanitized 'timer' list as an extra state attribute."""
+def _timer_attrs(
+    data: dict[str, Any],
+    _options: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """Expose the full recursively sanitized 'timer' list as an attribute."""
     timer = data.get("timer")
     if not isinstance(timer, list):
         return None
     return {
         "timer": [
-            _sanitize_mapping(item) for item in timer if isinstance(item, Mapping)
+            sanitize_mapping(item) for item in timer if isinstance(item, Mapping)
         ]
     }
 
@@ -184,8 +312,10 @@ def _timer_attrs(data: dict[str, Any]) -> dict[str, Any] | None:
 class SimpelstromSensorEntityDescription(SensorEntityDescription):
     """Describe a SimpelStrøm sensor entity."""
 
-    value_fn: Callable[[dict[str, Any]], StateType | datetime]
-    attrs_fn: Callable[[dict[str, Any]], dict[str, Any] | None] = lambda _: None
+    value_fn: Callable[[dict[str, Any], Mapping[str, Any]], StateType | datetime]
+    attrs_fn: Callable[[dict[str, Any], Mapping[str, Any]], dict[str, Any] | None] = (
+        lambda _data, _options: None
+    )
 
 
 SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
@@ -198,7 +328,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:flash",
-        value_fn=lambda data: _get_nu_value(data, "totalInklMoms"),
+        value_fn=lambda data, _options: _get_nu_value(data, "totalInklMoms"),
         attrs_fn=_current_price_attrs,
     ),
     SimpelstromSensorEntityDescription(
@@ -208,7 +338,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:chart-line",
-        value_fn=lambda data: _get_nu_value(data, "spot"),
+        value_fn=lambda data, _options: _get_nu_value(data, "spot"),
     ),
     SimpelstromSensorEntityDescription(
         key="nettarif_nu",
@@ -217,7 +347,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:transmission-tower",
-        value_fn=lambda data: _get_nu_value(data, "nettarif"),
+        value_fn=lambda data, _options: _get_nu_value(data, "nettarif"),
     ),
     SimpelstromSensorEntityDescription(
         key="elafgift_nu",
@@ -226,14 +356,14 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:bank",
-        value_fn=lambda data: _get_nu_value(data, "elafgift"),
+        value_fn=lambda data, _options: _get_nu_value(data, "elafgift"),
     ),
     SimpelstromSensorEntityDescription(
         key="billigste_tidspunkt",
         translation_key="billigste_tidspunkt",
         device_class=SensorDeviceClass.TIMESTAMP,
         icon="mdi:clock-check-outline",
-        value_fn=lambda data: _find_cheapest_upcoming_hour(data)[0],
+        value_fn=lambda data, _options: _find_cheapest_upcoming_hour(data)[0],
         attrs_fn=_cheapest_hour_attrs,
     ),
     SimpelstromSensorEntityDescription(
@@ -243,6 +373,71 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         icon="mdi:table-clock",
         value_fn=_timer_count,
         attrs_fn=_timer_attrs,
+    ),
+    SimpelstromSensorEntityDescription(
+        key="laveste_pris_i_dag",
+        translation_key="laveste_pris_i_dag",
+        native_unit_of_measurement=CURRENCY_UNIT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:arrow-down-bold-circle-outline",
+        value_fn=lambda data, _options: _find_day_extreme(
+            data, day_offset=0, highest=False
+        )[1],
+        attrs_fn=lambda data, _options: _day_extreme_attrs(
+            data, day_offset=0, highest=False
+        ),
+    ),
+    SimpelstromSensorEntityDescription(
+        key="hoejeste_pris_i_dag",
+        translation_key="hoejeste_pris_i_dag",
+        native_unit_of_measurement=CURRENCY_UNIT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:arrow-up-bold-circle-outline",
+        value_fn=lambda data, _options: _find_day_extreme(
+            data, day_offset=0, highest=True
+        )[1],
+        attrs_fn=lambda data, _options: _day_extreme_attrs(
+            data, day_offset=0, highest=True
+        ),
+    ),
+    SimpelstromSensorEntityDescription(
+        key="laveste_pris_i_morgen",
+        translation_key="laveste_pris_i_morgen",
+        native_unit_of_measurement=CURRENCY_UNIT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:arrow-down-circle-outline",
+        value_fn=lambda data, _options: _find_day_extreme(
+            data, day_offset=1, highest=False
+        )[1],
+        attrs_fn=lambda data, _options: _day_extreme_attrs(
+            data, day_offset=1, highest=False
+        ),
+    ),
+    SimpelstromSensorEntityDescription(
+        key="hoejeste_pris_i_morgen",
+        translation_key="hoejeste_pris_i_morgen",
+        native_unit_of_measurement=CURRENCY_UNIT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:arrow-up-circle-outline",
+        value_fn=lambda data, _options: _find_day_extreme(
+            data, day_offset=1, highest=True
+        )[1],
+        attrs_fn=lambda data, _options: _day_extreme_attrs(
+            data, day_offset=1, highest=True
+        ),
+    ),
+    SimpelstromSensorEntityDescription(
+        key="prisniveau",
+        translation_key="prisniveau",
+        device_class=SensorDeviceClass.ENUM,
+        options=PRICE_LEVEL_OPTIONS,
+        icon="mdi:gauge",
+        value_fn=_price_level_value,
+        attrs_fn=_price_level_attrs,
     ),
 )
 
@@ -277,6 +472,7 @@ class SimpelstromSensor(
     ) -> None:
         """Initialize the SimpelStrøm sensor."""
         super().__init__(coordinator)
+        self._entry = entry
         self.entity_description = description
         self._attr_unique_id = f"{entry.entry_id}_{description.key}"
         self._attr_device_info = DeviceInfo(
@@ -297,11 +493,17 @@ class SimpelstromSensor(
         """Return the current sensor value."""
         if self.coordinator.data is None:
             return None
-        return self.entity_description.value_fn(self.coordinator.data)
+        return self.entity_description.value_fn(
+            self.coordinator.data,
+            self._entry.options,
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         """Return additional non-sensitive state attributes."""
         if self.coordinator.data is None:
             return None
-        return self.entity_description.attrs_fn(self.coordinator.data)
+        return self.entity_description.attrs_fn(
+            self.coordinator.data,
+            self._entry.options,
+        )

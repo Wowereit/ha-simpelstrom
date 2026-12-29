@@ -32,6 +32,25 @@
       "reauth_successful": "Gengodkendelse med SimpelStrøm lykkedes."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Grænser for prisniveau",
+        "description": "Indstil grænserne for sensoren Prisniveau. Ændringer træder i kraft med det samme uden ekstra API-kald.",
+        "data": {
+          "low_price_threshold": "Lav prisgrænse",
+          "high_price_threshold": "Høj prisgrænse"
+        },
+        "data_description": {
+          "low_price_threshold": "Priser under denne værdi (kr/kWh) klassificeres som lave.",
+          "high_price_threshold": "Priser på eller over denne værdi (kr/kWh) klassificeres som høje."
+        }
+      }
+    },
+    "error": {
+      "invalid_thresholds": "Den lave prisgrænse skal være lavere end den høje prisgrænse."
+    }
+  },
   "entity": {
     "sensor": {
       "elpris_nu": {
@@ -51,6 +70,26 @@
       },
       "elpris_timer": {
         "name": "Elpris timer"
+      },
+      "laveste_pris_i_dag": {
+        "name": "Laveste pris i dag"
+      },
+      "hoejeste_pris_i_dag": {
+        "name": "Højeste pris i dag"
+      },
+      "laveste_pris_i_morgen": {
+        "name": "Laveste pris i morgen"
+      },
+      "hoejeste_pris_i_morgen": {
+        "name": "Højeste pris i morgen"
+      },
+      "prisniveau": {
+        "name": "Prisniveau",
+        "state": {
+          "low": "Lav",
+          "mid": "Mellem",
+          "high": "Høj"
+        }
       }
     }
   }

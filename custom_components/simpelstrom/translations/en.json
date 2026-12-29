@@ -32,6 +32,25 @@
       "reauth_successful": "Reauthentication with SimpelStrøm succeeded."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Price level thresholds",
+        "description": "Configure the thresholds used by the price level sensor. Changes take effect immediately without making extra API requests.",
+        "data": {
+          "low_price_threshold": "Low price threshold",
+          "high_price_threshold": "High price threshold"
+        },
+        "data_description": {
+          "low_price_threshold": "Prices below this value (kr/kWh) are classified as low.",
+          "high_price_threshold": "Prices at or above this value (kr/kWh) are classified as high."
+        }
+      }
+    },
+    "error": {
+      "invalid_thresholds": "The low price threshold must be lower than the high price threshold."
+    }
+  },
   "entity": {
     "sensor": {
       "elpris_nu": {
@@ -51,6 +70,26 @@
       },
       "elpris_timer": {
         "name": "Hourly prices"
+      },
+      "laveste_pris_i_dag": {
+        "name": "Lowest price today"
+      },
+      "hoejeste_pris_i_dag": {
+        "name": "Highest price today"
+      },
+      "laveste_pris_i_morgen": {
+        "name": "Lowest price tomorrow"
+      },
+      "hoejeste_pris_i_morgen": {
+        "name": "Highest price tomorrow"
+      },
+      "prisniveau": {
+        "name": "Price level",
+        "state": {
+          "low": "Low",
+          "mid": "Medium",
+          "high": "High"
+        }
       }
     }
   }

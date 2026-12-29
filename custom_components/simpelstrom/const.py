@@ -17,3 +17,17 @@ DEFAULT_SCAN_INTERVAL: Final = timedelta(minutes=15)
 REQUEST_TIMEOUT_SECONDS: Final = 15
 
 CURRENCY_UNIT: Final = "kr/kWh"
+
+CONF_LOW_PRICE_THRESHOLD: Final = "low_price_threshold"
+CONF_HIGH_PRICE_THRESHOLD: Final = "high_price_threshold"
+DEFAULT_LOW_PRICE_THRESHOLD: Final = 2.0
+DEFAULT_HIGH_PRICE_THRESHOLD: Final = 3.0
+
+PRICE_LEVEL_LOW: Final = "low"
+PRICE_LEVEL_MID: Final = "mid"
+PRICE_LEVEL_HIGH: Final = "high"
+PRICE_LEVEL_OPTIONS: Final[list[str]] = [
+    PRICE_LEVEL_LOW,
+    PRICE_LEVEL_MID,
+    PRICE_LEVEL_HIGH,
+]
