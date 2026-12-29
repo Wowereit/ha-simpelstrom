@@ -1,5 +1,7 @@
 # SimpelStrøm for Home Assistant
 
+<img src="assets/logo.png" alt="SimpelStrøm logo" width="96" />
+
 > **Disclaimer:** This is an **unofficial** Home Assistant custom integration for [SimpelStrøm](https://simpelstrom.dk) and is not affiliated with, endorsed by, or supported by SimpelStrøm.
 
 Fetch hourly electricity prices from `api.simpelstrom.dk` including spot price, supplier markup, grid tariff, electricity tax, and VAT, using only your API key in the Home Assistant UI.
