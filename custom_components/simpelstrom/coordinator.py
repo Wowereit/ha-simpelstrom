@@ -435,6 +435,22 @@ class SimpelstromDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._hourly_cache_entries = entries
         return resolved_hour, entries
 
+    def get_current_hour_entry(self) -> HourlyEntry | None:
+        """Return the hourly entry matching the current local hour, if present."""
+        hour_start, candidates = self.get_hourly_entries()
+        if not candidates:
+            return None
+
+        # Compare UTC instants so PEP 495 DST fall-back repeated hours stay distinct.
+        current_hour_ts = hour_start.timestamp()
+        for entry in candidates:
+            entry_hour_ts = (
+                entry[0].replace(minute=0, second=0, microsecond=0).timestamp()
+            )
+            if entry_hour_ts == current_hour_ts:
+                return entry
+        return None
+
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch latest prices, rotate renewed tokens silently, and sanitize data."""
         raw_api_key = self.config_entry.data.get(CONF_API_KEY)

@@ -511,3 +511,262 @@ def test_dst_cache_atomic_boundaries_and_unload_cleanup(
     entry.unload()
     assert hass.time_listeners == []
     assert entry._update_listeners == []
+
+
+def test_nested_maaler_maalepunkt_unique_id_reauth_and_sanitization() -> None:
+    """Nested maaler.maalepunkt drives distinct unique_ids and stays scrubbed."""
+    nested_a = {
+        **VALID_PAYLOAD,
+        "maaler": {"maalepunkt": "111111111111111111", "netselskab": "Radius"},
+    }
+    nested_b = {
+        **VALID_PAYLOAD,
+        "maaler": {"maalepunkt": "222222222222222222", "netselskab": "Cerius"},
+    }
+    nested_a.pop("maalepunkt")
+    nested_b.pop("maalepunkt")
+
+    uid_a = _build_unique_id(nested_a)
+    uid_b = _build_unique_id(nested_b)
+    assert uid_a != DOMAIN
+    assert uid_b != DOMAIN
+    assert uid_a != uid_b
+
+    # Nested maaler.maalepunkt takes priority over top-level maalepunkt.
+    both_payload = {
+        **VALID_PAYLOAD,
+        "maalepunkt": "999999999999999999",
+        "maaler": {"maalepunkt": "111111111111111111"},
+    }
+    assert _build_unique_id(both_payload) == uid_a
+
+    # Falls back to top-level when maaler is absent or maalepunkt is blank/invalid.
+    for blank_maaler in (
+        {},
+        {"maalepunkt": None},
+        {"maalepunkt": ""},
+        {"maalepunkt": "   "},
+        {"maalepunkt": True},
+        {"maalepunkt": {"nested": "ignored"}},
+    ):
+        fallback_payload = {
+            **VALID_PAYLOAD,
+            "maalepunkt": "333333333333333333",
+            "maaler": blank_maaler,
+        }
+        assert _build_unique_id(fallback_payload) == _build_unique_id(
+            {**VALID_PAYLOAD, "maalepunkt": "333333333333333333"}
+        )
+
+    assert _build_unique_id({"nu": {"totalInklMoms": 1.0}}) == DOMAIN
+
+    # Multi-meter user setup succeeds for both meters; duplicate Meter A aborts.
+    flow = SimpelstromConfigFlow()
+    flow.hass = conftest.FakeHass()
+
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_a).encode("utf-8"))]
+    )
+    res_a = asyncio.run(flow.async_step_user({CONF_API_KEY: "meter-a-key-12345"}))
+    assert res_a["type"] == "create_entry"
+    assert flow.unique_id == uid_a
+    entry_a = conftest.FakeConfigEntry(unique_id=uid_a, data=res_a["data"])
+    flow._existing_entries.append(entry_a)
+
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_b).encode("utf-8"))]
+    )
+    res_b = asyncio.run(flow.async_step_user({CONF_API_KEY: "meter-b-key-12345"}))
+    assert res_b["type"] == "create_entry"
+    assert flow.unique_id == uid_b
+
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_a).encode("utf-8"))]
+    )
+    with pytest.raises(AbortFlow) as dup_exc:
+        asyncio.run(flow.async_step_user({CONF_API_KEY: "meter-a-dup-key"}))
+    assert dup_exc.value.reason == "already_configured"
+
+    # Reauth with nested maaler.maalepunkt rejects mismatch and accepts match.
+    flow._reauth_entry = entry_a
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_b).encode("utf-8"))]
+    )
+    with pytest.raises(AbortFlow) as mismatch_exc:
+        asyncio.run(flow.async_step_reauth_confirm({CONF_API_KEY: "meter-b-key-999"}))
+    assert mismatch_exc.value.reason == "wrong_account"
+    assert entry_a.data[CONF_API_KEY] == "meter-a-key-12345"
+
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_a).encode("utf-8"))]
+    )
+    res_reauth = asyncio.run(
+        flow.async_step_reauth_confirm({CONF_API_KEY: "meter-a-key-new"})
+    )
+    assert res_reauth["type"] == "abort"
+    assert res_reauth["reason"] == "reauth_successful"
+    assert entry_a.data[CONF_API_KEY] == "meter-a-key-new"
+
+    # Ingestion strips maaler.maalepunkt while preserving non-sensitive maaler metadata.
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(nested_a).encode("utf-8"))]
+    )
+    hass = conftest.FakeHass()
+    coordinator = SimpelstromDataUpdateCoordinator(hass, entry_a)
+    data = asyncio.run(coordinator._async_update_data())
+    coordinator.data = data
+    assert data["maaler"] == {"netselskab": "Radius"}
+    assert not _has_sensitive_key(data)
+    for desc in SENSOR_DESCRIPTIONS:
+        sensor = SimpelstromSensor(coordinator, entry_a, desc)
+        assert not _has_sensitive_key(sensor.extra_state_attributes)
+
+
+def test_elpris_nu_timer_lookup_dst_tick_and_nu_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Elpris nu reads the matching local hour in timer and falls back to nu."""
+    cph = ZoneInfo("Europe/Copenhagen")
+    conftest.CLOCK.set_tz("Europe/Copenhagen")
+
+    parse_calls = 0
+    real_parse = coord_mod._parse_hourly_entries
+
+    def _counting_parse(data: Any) -> list[coord_mod.HourlyEntry]:
+        nonlocal parse_calls
+        parse_calls += 1
+        return real_parse(data)
+
+    monkeypatch.setattr(coord_mod, "_parse_hourly_entries", _counting_parse)
+
+    # DST spring-forward: stale `nu` (9.9) must be overridden by matching timer hour.
+    spring_payload = {
+        "nu": {"totalInklMoms": 9.9, "spot": 8.0, "nettarif": 1.0, "elafgift": 0.9},
+        "timer": [
+            {
+                "start": "2026-03-29T00:00:00Z",  # 01:00+01:00
+                "totalInklMoms": 1.1,
+                "spot": 0.5,
+                "nettarif": 0.3,
+                "elafgift": 0.3,
+            },
+            {
+                "start": "2026-03-29T01:00:00Z",  # 03:00+02:00
+                "totalInklMoms": 3.4,
+                "spot": 2.4,
+                "nettarif": 0.6,
+                "elafgift": 0.4,
+            },
+        ],
+    }
+    conftest.ACTIVE_SESSION = conftest.FakeClientSession(
+        [conftest.FakeResponse(200, body=json.dumps(spring_payload).encode("utf-8"))]
+    )
+    hass = conftest.FakeHass()
+    entry = conftest.FakeConfigEntry(data={CONF_API_KEY: "valid-alpha-key-12345"})
+    conftest.CLOCK.set_now(datetime(2026, 3, 29, 0, 45, tzinfo=UTC).astimezone(cph))
+
+    assert asyncio.run(async_setup_entry(hass, entry)) is True
+    coordinator = entry.runtime_data
+    sensors = {
+        desc.key: SimpelstromSensor(coordinator, entry, desc)
+        for desc in SENSOR_DESCRIPTIONS
+    }
+
+    # All 11 sensors share a single parse call when pinned.
+    parse_calls = 0
+    with coordinator.pin_hour_start():
+        for sensor in sensors.values():
+            _ = sensor.native_value
+            _ = sensor.extra_state_attributes
+    assert parse_calls == 1
+    assert sensors["elpris_nu"].native_value == 1.1
+    assert sensors["spotpris_nu"].native_value == 0.5
+    assert sensors["nettarif_nu"].native_value == 0.3
+    assert sensors["elafgift_nu"].native_value == 0.3
+    assert sensors["prisniveau"].native_value == "low"
+    assert sensors["elpris_nu"].extra_state_attributes["totalInklMoms"] == 1.1
+
+    # Advance across spring-forward to 03:00:01+02:00 via hourly tick (0 HTTP calls).
+    tick = hass.time_listeners[0]
+    calls_before_tick = len(conftest.ACTIVE_SESSION.calls)
+    conftest.CLOCK.set_now(datetime(2026, 3, 29, 1, 0, 1, tzinfo=UTC).astimezone(cph))
+    sensors["elpris_nu"].written_states.clear()
+    tick["action"](conftest.CLOCK.current)
+    assert len(conftest.ACTIVE_SESSION.calls) == calls_before_tick
+    assert sensors["elpris_nu"].written_states[-1][0] == 3.4
+    assert sensors["elpris_nu"].written_states[-1][1]["spot"] == 2.4
+    assert sensors["prisniveau"].native_value == "high"
+
+    # DST fall-back: repeated 02:00 hour (fold=0 +02:00 vs fold=1 +01:00).
+    fall_payload = {
+        "nu": {"totalInklMoms": 9.9, "spot": 8.0},
+        "timer": [
+            {"start": "2026-10-25T00:00:00Z", "totalInklMoms": 5.0, "spot": 4.0},
+            {"start": "2026-10-25T01:00:00Z", "totalInklMoms": 1.0, "spot": 0.5},
+        ],
+    }
+    coordinator.async_set_updated_data(fall_payload)
+
+    conftest.CLOCK.set_now(datetime(2026, 10, 25, 0, 15, tzinfo=UTC).astimezone(cph))
+    assert sensors["elpris_nu"].native_value == 5.0
+    assert sensors["spotpris_nu"].native_value == 4.0
+    assert sensors["prisniveau"].native_value == "high"
+
+    conftest.CLOCK.set_now(datetime(2026, 10, 25, 1, 15, tzinfo=UTC).astimezone(cph))
+    assert sensors["elpris_nu"].native_value == 1.0
+    assert sensors["spotpris_nu"].native_value == 0.5
+    assert sensors["prisniveau"].native_value == "low"
+
+    # Atomic pin prevents mismatch when clock crosses midnight mid-write.
+    midnight_payload = {
+        "nu": {"totalInklMoms": 9.9},
+        "timer": [
+            {"start": "2026-06-15T23:00:00+02:00", "totalInklMoms": 4.0, "spot": 3.0},
+            {"start": "2026-06-16T00:00:00+02:00", "totalInklMoms": 1.5, "spot": 0.8},
+        ],
+    }
+    coordinator.async_set_updated_data(midnight_payload)
+    conftest.CLOCK.set_now(datetime(2026, 6, 15, 23, 59, 59, tzinfo=cph))
+    conftest.CLOCK.on_now = lambda: conftest.CLOCK.set_now(
+        datetime(2026, 6, 16, 0, 0, 1, tzinfo=cph)
+    )
+    sensors["elpris_nu"].written_states.clear()
+    sensors["elpris_nu"].async_write_ha_state()
+    val, attrs = sensors["elpris_nu"].written_states[-1]
+    assert val == 4.0
+    assert attrs is not None
+    assert attrs["spot"] == 3.0
+
+    # Fallback to `nu` when no matching hour exists in `timer` or timer is empty.
+    for fallback_timer in (
+        [{"start": "2026-06-16T05:00:00+02:00", "totalInklMoms": 7.7}],
+        [],
+    ):
+        coordinator.async_set_updated_data(
+            {
+                "nu": {
+                    "totalInklMoms": 2.5,
+                    "spot": 1.4,
+                    "nettarif": 0.6,
+                    "elafgift": 0.5,
+                },
+                "timer": fallback_timer,
+            }
+        )
+        conftest.CLOCK.set_now(datetime(2026, 6, 16, 0, 10, tzinfo=cph))
+        assert sensors["elpris_nu"].native_value == 2.5
+        assert sensors["spotpris_nu"].native_value == 1.4
+        assert sensors["nettarif_nu"].native_value == 0.6
+        assert sensors["elafgift_nu"].native_value == 0.5
+        assert sensors["prisniveau"].native_value == "mid"
+        assert sensors["elpris_nu"].extra_state_attributes == {
+            "totalInklMoms": 2.5,
+            "spot": 1.4,
+            "nettarif": 0.6,
+            "elafgift": 0.5,
+        }
+
+    assert asyncio.run(async_unload_entry(hass, entry)) is True
+    entry.unload()
+

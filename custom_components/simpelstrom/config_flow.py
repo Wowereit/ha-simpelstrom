@@ -55,13 +55,28 @@ STEP_USER_DATA_SCHEMA = vol.Schema(
 )
 
 
+def _extract_maalepunkt(payload: Mapping[str, Any]) -> str | None:
+    """Extract maalepunkt from nested maaler object first, then top-level."""
+    candidates: list[Any] = []
+    maaler = payload.get("maaler")
+    if isinstance(maaler, Mapping):
+        candidates.append(maaler.get("maalepunkt"))
+    candidates.append(payload.get("maalepunkt"))
+
+    for raw in candidates:
+        if raw is None or isinstance(raw, (bool, Mapping, list, tuple)):
+            continue
+        cleaned = str(raw).strip()
+        if cleaned:
+            return cleaned
+    return None
+
+
 def _build_unique_id(payload: dict[str, Any]) -> str:
     """Build a privacy-preserving unique ID without storing raw meter IDs."""
-    maalepunkt = payload.get("maalepunkt")
+    maalepunkt = _extract_maalepunkt(payload)
     if maalepunkt is not None:
-        cleaned = str(maalepunkt).strip()
-        if cleaned:
-            return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+        return hashlib.sha256(maalepunkt.encode("utf-8")).hexdigest()[:16]
     return DOMAIN
 
 

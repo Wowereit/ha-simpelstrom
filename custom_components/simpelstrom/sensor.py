@@ -48,6 +48,21 @@ def _get_nu_value(data: dict[str, Any], field: str) -> float | None:
     return parse_finite_float(nu.get(field))
 
 
+def _get_current_price_value(
+    coordinator: SimpelstromDataUpdateCoordinator,
+    field: str,
+) -> float | None:
+    """Read current price field from matching 'timer' hour, falling back to 'nu'."""
+    current_entry = coordinator.get_current_hour_entry()
+    if current_entry is not None:
+        if field == "totalInklMoms":
+            return current_entry[1]
+        value = parse_finite_float(current_entry[2].get(field))
+        if value is not None:
+            return value
+    return _get_nu_value(coordinator.data, field)
+
+
 def _find_cheapest_upcoming_hour(
     coordinator: SimpelstromDataUpdateCoordinator,
 ) -> tuple[datetime | None, float | None, dict[str, Any] | None]:
@@ -113,7 +128,10 @@ def _current_price_attrs(
     coordinator: SimpelstromDataUpdateCoordinator,
     _options: Mapping[str, Any],
 ) -> dict[str, Any] | None:
-    """Expose sanitized price breakdown attributes from 'nu'."""
+    """Expose sanitized price breakdown attributes for the current hour."""
+    current_entry = coordinator.get_current_hour_entry()
+    if current_entry is not None:
+        return dict(current_entry[2])
     nu = coordinator.data.get("nu")
     if not isinstance(nu, Mapping):
         return None
@@ -178,7 +196,7 @@ def _price_level_value(
     options: Mapping[str, Any],
 ) -> str | None:
     """Classify the current total price as low, mid, or high."""
-    price = _get_nu_value(coordinator.data, "totalInklMoms")
+    price = _get_current_price_value(coordinator, "totalInklMoms")
     low, high = _get_thresholds(options)
     if price is None or low >= high:
         return None
@@ -200,7 +218,7 @@ def _price_level_attrs(
         "hoej_graense": high,
         "enhed": CURRENCY_UNIT,
     }
-    price = _get_nu_value(coordinator.data, "totalInklMoms")
+    price = _get_current_price_value(coordinator, "totalInklMoms")
     if price is not None:
         attrs["pris"] = price
     return attrs
@@ -254,7 +272,9 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:flash",
-        value_fn=lambda coord, _options: _get_nu_value(coord.data, "totalInklMoms"),
+        value_fn=lambda coord, _options: _get_current_price_value(
+            coord, "totalInklMoms"
+        ),
         attrs_fn=_current_price_attrs,
     ),
     SimpelstromSensorEntityDescription(
@@ -264,7 +284,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:chart-line",
-        value_fn=lambda coord, _options: _get_nu_value(coord.data, "spot"),
+        value_fn=lambda coord, _options: _get_current_price_value(coord, "spot"),
     ),
     SimpelstromSensorEntityDescription(
         key="nettarif_nu",
@@ -273,7 +293,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:transmission-tower",
-        value_fn=lambda coord, _options: _get_nu_value(coord.data, "nettarif"),
+        value_fn=lambda coord, _options: _get_current_price_value(coord, "nettarif"),
     ),
     SimpelstromSensorEntityDescription(
         key="elafgift_nu",
@@ -282,7 +302,7 @@ SENSOR_DESCRIPTIONS: Final[tuple[SimpelstromSensorEntityDescription, ...]] = (
         state_class=SensorStateClass.MEASUREMENT,
         suggested_display_precision=2,
         icon="mdi:bank",
-        value_fn=lambda coord, _options: _get_nu_value(coord.data, "elafgift"),
+        value_fn=lambda coord, _options: _get_current_price_value(coord, "elafgift"),
     ),
     SimpelstromSensorEntityDescription(
         key="billigste_tidspunkt",

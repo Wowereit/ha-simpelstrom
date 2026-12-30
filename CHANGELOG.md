@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.2] - 2026-12-30
+
+### Fixed
+- Extracted `maalepunkt` from nested `payload["maaler"]["maalepunkt"]` first (falling back to top-level `maalepunkt`, then `DOMAIN`) in `config_flow.py` (`_extract_maalepunkt` / `_build_unique_id`) so multiple meters receive distinct hashed `unique_id`s and reauthentication `wrong_account` checks work per meter while recursive sanitization continues stripping `maaler.maalepunkt` from `coordinator.data` and entity attributes.
+- Updated current-hour sensors (`elpris_nu`, `spotpris_nu`, `nettarif_nu`, `elafgift_nu`, `prisniveau`, and `elpris_nu` breakdown attributes) to look up the matching current local hour in `timer` via `SimpelstromDataUpdateCoordinator.get_current_hour_entry()` (DST/PEP 495 safe via UTC-instant comparison, updating immediately on `:00:01` ticks with 0 extra HTTP requests), falling back to `nu` only when no matching hour exists in `timer`.
+
+### Added
+- Added pytest coverage in `tests/test_edge_cases.py` for nested `maaler.maalepunkt` priority/fallback, multi-meter setup/reauth, recursive sanitization of `maaler.maalepunkt`, and timer-backed `elpris_nu` lookup across DST spring/fall, `:00:01` ticks, midnight atomic pinning, and `nu` fallback.
+
 ## [0.2.1] - 2026-12-30
 
 ### Added
