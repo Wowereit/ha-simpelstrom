@@ -29,7 +29,8 @@
     },
     "abort": {
       "already_configured": "Denne SimpelStrøm-konto er allerede konfigureret.",
-      "reauth_successful": "Gengodkendelse med SimpelStrøm lykkedes."
+      "reauth_successful": "Gengodkendelse med SimpelStrøm lykkedes.",
+      "wrong_account": "API-nøglen tilhører en anden SimpelStrøm-måler/konto end den, der gengodkendes."
     }
   },
   "options": {

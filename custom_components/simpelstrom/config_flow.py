@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -40,7 +39,9 @@ from .coordinator import (
     SimpelstromAuthError,
     SimpelstromConnectionError,
     async_fetch_prices,
+    is_valid_api_key,
     normalize_api_key,
+    parse_finite_float,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -75,8 +76,8 @@ class SimpelstromConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> tuple[dict[str, Any], str]:
         """Validate the API key and return (payload, token_to_store)."""
         api_key = normalize_api_key(raw_key)
-        if not api_key:
-            raise SimpelstromAuthError("API key is empty")
+        if not is_valid_api_key(api_key):
+            raise SimpelstromAuthError("Invalid SimpelStrøm API key format")
 
         session = async_get_clientsession(self.hass)
         payload, renewed_token = await async_fetch_prices(session, api_key)
@@ -98,8 +99,11 @@ class SimpelstromConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["base"] = "invalid_auth"
             except SimpelstromConnectionError:
                 errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception("Unexpected error during SimpelStrøm setup")
+            except Exception as err:
+                _LOGGER.error(
+                    "Unexpected error during SimpelStrøm setup (%s)",
+                    type(err).__name__,
+                )
                 errors["base"] = "unknown"
             else:
                 await self.async_set_unique_id(_build_unique_id(payload))
@@ -131,20 +135,28 @@ class SimpelstromConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             try:
-                _payload, token_to_store = await self._async_validate_api_key(
+                payload, token_to_store = await self._async_validate_api_key(
                     str(user_input[CONF_API_KEY])
                 )
             except SimpelstromAuthError:
                 errors["base"] = "invalid_auth"
             except SimpelstromConnectionError:
                 errors["base"] = "cannot_connect"
-            except Exception:
-                _LOGGER.exception(
-                    "Unexpected error during SimpelStrøm reauthentication"
+            except Exception as err:
+                _LOGGER.error(
+                    "Unexpected error during SimpelStrøm reauthentication (%s)",
+                    type(err).__name__,
                 )
                 errors["base"] = "unknown"
             else:
                 reauth_entry = self._get_reauth_entry()
+                new_unique_id = _build_unique_id(payload)
+                if (
+                    reauth_entry.unique_id not in (None, DOMAIN)
+                    and new_unique_id != DOMAIN
+                ):
+                    await self.async_set_unique_id(new_unique_id)
+                    self._abort_if_unique_id_mismatch(reason="wrong_account")
                 return self.async_update_reload_and_abort(
                     reauth_entry,
                     data_updates={CONF_API_KEY: token_to_store},
@@ -163,17 +175,6 @@ class SimpelstromConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> SimpelstromOptionsFlow:
         """Return the options flow handler for SimpelStrøm."""
         return SimpelstromOptionsFlow()
-
-
-def _parse_threshold(value: Any) -> float | None:
-    """Safely parse a threshold input into a finite float."""
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return None
-    return number if math.isfinite(number) else None
 
 
 def _build_options_schema(low_default: Any, high_default: Any) -> vol.Schema:
@@ -217,8 +218,8 @@ class SimpelstromOptionsFlow(OptionsFlow):
             low_default = low_input
             high_default = high_input
 
-            raw_low = _parse_threshold(low_input)
-            raw_high = _parse_threshold(high_input)
+            raw_low = parse_finite_float(low_input)
+            raw_high = parse_finite_float(high_input)
             if raw_low is None or raw_high is None:
                 errors["base"] = "invalid_thresholds"
             else:

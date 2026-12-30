@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.1] - 2026-12-30
+
+### Added
+- Offline stdlib-only `pytest` edge-case test suite (`tests/conftest.py`, `tests/test_edge_cases.py`) covering invalid/non-ASCII `X-Fornyet-Token` handling and log redaction, reauth `wrong_account` mismatch and `DOMAIN` fallback, HTTP `302`/`204`, HTTP `429` clamped/invalid `Retry-After`, oversized response bodies, mixed corrupt `timer` / missing `api_key`, and `Europe/Copenhagen` DST spring/fall + midnight/`:00:00` atomic consistency + unload listener cleanup.
+- Minimum Home Assistant version (`"homeassistant": "2024.12.0"`) in `hacs.json`.
+- English and Danish `config.abort.wrong_account` translations for reauthentication account/meter mismatches.
+- Hourly `:00:01` time-change listener (`async_track_time_change`) registered via `entry.async_on_unload` to refresh derived sensors at hour/midnight boundaries with zero extra HTTP requests.
+
+### Changed
+- Cached parsed hourly `(local_dt, price, item)` entries on `SimpelstromDataUpdateCoordinator` keyed by `(data_version, (tz_key, utcoffset), hour_start)` with re-entrant `pin_hour_start()` across listener refreshes and entity state writes, plus UTC-instant comparisons for DST fall-back repeated hours.
+- Shared `parse_finite_float` helper across `coordinator.py`, `config_flow.py`, and `sensor.py`; wrapped >88-char lines and annotated `HEADER_RENEWED_TOKEN` with `# noqa: S105`.
+- Updated `README.md` with the Home Assistant `2024.12.0` minimum requirement and reauthentication meter/account mismatch guidance.
+
+### Security
+- Enforced strict printable non-whitespace ASCII and max-length (`4096`) validation on API keys and `X-Fornyet-Token` headers; invalid renewed tokens are ignored with a redacted warning without overwriting the stored key, and unexpected config/reauth errors log only the exception class name (never headers or tokens).
+- Verified reauthentication `unique_id` against the existing entry and abort with `wrong_account` on meter/account mismatch (preserving compatibility with legacy `DOMAIN`-fallback entries).
+- Disabled HTTP redirects (`allow_redirects=False`), required HTTP `200` after `401`/`403`/`429`, clamped positive numeric `Retry-After` headers to `3600` seconds on `429`, enforced a `512 KiB` response byte cap, added recursion depth bounds and non-finite float scrubbing to sanitization, filtered corrupt `timer` entries / out-of-range hours at ingestion, and raised `ConfigEntryAuthFailed` instead of `KeyError` when `api_key` is missing or invalid.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

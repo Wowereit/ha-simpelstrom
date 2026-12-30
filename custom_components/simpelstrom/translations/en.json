@@ -29,7 +29,8 @@
     },
     "abort": {
       "already_configured": "This SimpelStrøm account is already configured.",
-      "reauth_successful": "Reauthentication with SimpelStrøm succeeded."
+      "reauth_successful": "Reauthentication with SimpelStrøm succeeded.",
+      "wrong_account": "The API key belongs to a different SimpelStrøm meter/account than the one being reauthenticated."
     }
   },
   "options": {

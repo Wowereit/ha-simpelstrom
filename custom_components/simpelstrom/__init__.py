@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Final, TypeAlias
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_track_time_change
 
 from .coordinator import SimpelstromDataUpdateCoordinator
 
@@ -38,7 +40,20 @@ async def async_setup_entry(
 
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    @callback
+    def _async_handle_hour_change(_now: datetime) -> None:
+        coordinator.async_update_listeners()
+
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    entry.async_on_unload(
+        async_track_time_change(
+            hass,
+            _async_handle_hour_change,
+            minute=0,
+            second=1,
+        )
+    )
     return True
 
 

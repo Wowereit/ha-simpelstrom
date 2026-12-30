@@ -14,7 +14,8 @@ Fetch hourly electricity prices from `api.simpelstrom.dk` including spot price, 
 
 * **UI-only storage:** Your API key is stored in Home Assistant's `ConfigEntry` (`.storage`), never in `configuration.yaml` or repository files.
 * **Never share secrets:** Do not post your API key or metering point ID (`maalepunkt`) in issues, screenshots, or commits.
-* **Automatic token rotation:** If the API returns an `X-Fornyet-Token` header, the integration updates the stored `ConfigEntry` automatically without logging the token value.
+* **Automatic token rotation:** If the API returns an `X-Fornyet-Token` header, the integration updates the stored `ConfigEntry` automatically without logging the token value. Invalid `X-Fornyet-Token` headers are safely ignored without overwriting the stored key.
+* **Reauthentication account check:** During reauthentication, the integration verifies the hashed `maalepunkt` (`unique_id`) and aborts with `wrong_account` if the entered key belongs to a different meter/account (preserving compatibility with legacy `simpelstrom`-fallback entries).
 * **Recursive sanitization:** Before data is stored in the coordinator or exposed as entity attributes, nested mappings and lists are recursively scrubbed of sensitive keys (including `maalepunkt`, `målepunkt`, `metering_point`, `meter_id`, `token`, `api_key`, `authorization`, `bearer`, `secret`, and `password`). The raw `maalepunkt` value is only ever SHA-256 hashed in memory during initial setup to generate a privacy-preserving `unique_id`.
 
 ---
@@ -28,6 +29,8 @@ Fetch hourly electricity prices from `api.simpelstrom.dk` including spot price, 
 ---
 
 ## Installation
+
+> **Requirement:** Requires Home Assistant `2024.12.0` or newer.
 
 ### Via HACS (recommended)
 1. Open **HACS** in Home Assistant.
